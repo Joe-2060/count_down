@@ -65,6 +65,7 @@ struct CountdownApp {
     minutes: String,
     seconds: String,
     deadline: Option<Instant>,
+    countdown_duration: Duration,
     completed: bool,
     error: Option<String>,
     completion_started: Option<Instant>,
@@ -77,6 +78,7 @@ impl Default for CountdownApp {
             minutes: "0".to_owned(),
             seconds: "0".to_owned(),
             deadline: None,
+            countdown_duration: Duration::ZERO,
             completed: false,
             error: None,
             completion_started: None,
@@ -116,6 +118,7 @@ impl CountdownApp {
                 match Instant::now().checked_add(Duration::from_secs(total_seconds)) {
                     Some(deadline) => {
                         self.deadline = Some(deadline);
+                        self.countdown_duration = Duration::from_secs(total_seconds);
                         self.completed = false;
                         self.completion_started = None;
                         self.error = None;
@@ -141,6 +144,71 @@ fn parse_time(value: &str, name: &str) -> Result<u64, String> {
     value
         .parse::<u64>()
         .map_err(|_| format!("请输入有效的{name}"))
+}
+
+fn paint_timer_ring(
+    ui: &mut egui::Ui,
+    total_seconds: u64,
+    progress: f32,
+    label: &str,
+    label_color: egui::Color32,
+) {
+    let size = egui::vec2(194.0, 194.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+    let center = rect.center();
+    let radius = 84.0;
+    let stroke_width = 8.0_f32;
+    let segments = 128;
+    let ring_point = |step: f32| {
+        let angle = -std::f32::consts::FRAC_PI_2
+            + std::f32::consts::TAU * step / segments as f32;
+        center + egui::vec2(angle.cos(), angle.sin()) * radius
+    };
+
+    let background_points = (0..=segments)
+        .map(|step| ring_point(step as f32))
+        .collect();
+    painter.add(egui::Shape::line(
+        background_points,
+        egui::Stroke::new(stroke_width, egui::Color32::from_gray(210)),
+    ));
+
+    let progress = progress.clamp(0.0, 1.0);
+    if progress > 0.0 {
+        let end_step = progress * segments as f32;
+        let last_full_step = end_step.floor() as usize;
+        let mut points: Vec<_> = (0..=last_full_step)
+            .map(|step| ring_point(step as f32))
+            .collect();
+        if last_full_step < segments {
+            points.push(ring_point(end_step));
+        }
+        painter.add(egui::Shape::line(
+            points,
+            egui::Stroke::new(stroke_width, egui::Color32::from_rgb(150, 210, 245)),
+        ));
+    }
+
+    painter.text(
+        center + egui::vec2(0.0, -14.0),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(16.0),
+        label_color,
+    );
+    painter.text(
+        center + egui::vec2(0.0, 16.0),
+        egui::Align2::CENTER_CENTER,
+        format!(
+            "{:02}:{:02}:{:02}",
+            total_seconds / 3600,
+            (total_seconds / 60) % 60,
+            total_seconds % 60
+        ),
+        egui::FontId::proportional(26.0),
+        ui.visuals().text_color(),
+    );
 }
 
 impl eframe::App for CountdownApp {
@@ -169,18 +237,36 @@ impl eframe::App for CountdownApp {
                     let total_seconds = remaining
                         .as_secs()
                         .saturating_add(u64::from(remaining.subsec_nanos() > 0));
-                    ui.label("剩余时间");
+                    let progress =
+                        1.0 - remaining.as_secs_f32() / self.countdown_duration.as_secs_f32();
+                    paint_timer_ring(
+                        ui,
+                        total_seconds,
+                        progress,
+                        "剩余时间",
+                        ui.visuals().text_color(),
+                    );
                     ui.add_space(8.0);
-                    ui.heading(format!(
-                        "{:02}:{:02}:{:02}",
-                        total_seconds / 3600,
-                        (total_seconds / 60) % 60,
-                        total_seconds % 60
-                    ));
-                    ui.add_space(20.0);
 
                     if ui.button("取消").clicked() {
                         self.deadline = None;
+                        self.countdown_duration = Duration::ZERO;
+                    }
+                } else if self.completed {
+                    let elapsed = self
+                        .completion_started
+                        .map_or(Duration::ZERO, |started| started.elapsed());
+                    let label_color = if elapsed.as_millis().div_ceil(500) % 2 == 0 {
+                        egui::Color32::from_rgb(220, 40, 40)
+                    } else {
+                        egui::Color32::from_rgb(245, 180, 180)
+                    };
+                    paint_timer_ring(ui, elapsed.as_secs(), 1.0, "计时结束", label_color);
+                    ui.add_space(8.0);
+
+                    if ui.button("重新开始").clicked() {
+                        self.completed = false;
+                        self.completion_started = None;
                     }
                 } else {
                     // 「[输入框] 时 [输入框] 分 [输入框] 秒」并排同一行，整体水平居中。
@@ -249,31 +335,7 @@ impl eframe::App for CountdownApp {
         });
 
         if self.completed {
-            let elapsed = self
-                .completion_started
-                .map_or(Duration::ZERO, |started| started.elapsed());
-            let shake = if elapsed < Duration::from_secs(3) {
-                (elapsed.as_secs_f32() * 18.0).sin() * 9.0
-            } else {
-                0.0
-            };
-            egui::Area::new(egui::Id::new("countdown_finished"))
-                .anchor(egui::Align2::CENTER_CENTER, [shake, 0.0])
-                .show(context, |ui| {
-                    egui::Frame::window(ui.style()).show(ui, |ui| {
-                        ui.vertical_centered(|ui| {
-                            ui.heading("时间到！");
-                            ui.label("倒计时结束！");
-                            if ui.button("好的").clicked() {
-                                self.completed = false;
-                                self.completion_started = None;
-                            }
-                        });
-                    });
-                });
-            if elapsed < Duration::from_secs(3) {
-                context.request_repaint_after(Duration::from_millis(16));
-            }
+            context.request_repaint_after(Duration::from_millis(100));
         }
     }
 }
