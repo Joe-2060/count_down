@@ -19,7 +19,7 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "倒计时",
+        "倒计时/正计时",
         options,
         Box::new(|creation_context| {
             configure_chinese_fonts(&creation_context.egui_ctx)?;
@@ -106,24 +106,29 @@ impl CountdownApp {
                 .and_then(|total| total.checked_add(seconds))
                 .ok_or_else(|| "倒计时时间太长".to_owned())?;
 
-            if total_seconds == 0 {
-                return Err("请输入大于 0 的倒计时时间".to_owned());
-            }
-
             Ok(total_seconds)
         })();
 
         match parsed {
             Ok(total_seconds) => {
-                match Instant::now().checked_add(Duration::from_secs(total_seconds)) {
-                    Some(deadline) => {
-                        self.deadline = Some(deadline);
-                        self.countdown_duration = Duration::from_secs(total_seconds);
-                        self.completed = false;
-                        self.completion_started = None;
-                        self.error = None;
+                let duration = Duration::from_secs(total_seconds);
+                if duration.is_zero() {
+                    self.deadline = None;
+                    self.countdown_duration = Duration::ZERO;
+                    self.completed = true;
+                    self.completion_started = Some(Instant::now());
+                    self.error = None;
+                } else {
+                    match Instant::now().checked_add(duration) {
+                        Some(deadline) => {
+                            self.deadline = Some(deadline);
+                            self.countdown_duration = duration;
+                            self.completed = false;
+                            self.completion_started = None;
+                            self.error = None;
+                        }
+                        None => self.error = Some("倒计时时间太长".to_owned()),
                     }
-                    None => self.error = Some("倒计时时间太长".to_owned()),
                 }
             }
             Err(message) => self.error = Some(message),
@@ -228,7 +233,8 @@ impl eframe::App for CountdownApp {
         egui::CentralPanel::default().show(context, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(24.0);
-                ui.heading("倒计时");
+                let direct_countup = self.completed && self.countdown_duration.is_zero();
+                ui.heading(if direct_countup { "正计时" } else { "倒计时" });
                 ui.add_space(8.0);
                 ui.label("设置时间，让每一秒都清晰可见");
                 ui.add_space(28.0);
@@ -256,12 +262,19 @@ impl eframe::App for CountdownApp {
                     let elapsed = self
                         .completion_started
                         .map_or(Duration::ZERO, |started| started.elapsed());
-                    let label_color = if elapsed.as_millis().div_ceil(500) % 2 == 0 {
+                    let label = if direct_countup {
+                        "正计时"
+                    } else {
+                        "计时结束"
+                    };
+                    let label_color = if direct_countup {
+                        ui.visuals().text_color()
+                    } else if elapsed.as_millis().div_ceil(500) % 2 == 0 {
                         egui::Color32::from_rgb(220, 40, 40)
                     } else {
                         egui::Color32::from_rgb(245, 180, 180)
                     };
-                    paint_timer_ring(ui, elapsed.as_secs(), 1.0, "计时结束", label_color);
+                    paint_timer_ring(ui, elapsed.as_secs(), 1.0, label, label_color);
                     ui.add_space(8.0);
 
                     if ui.button("重新开始").clicked() {
