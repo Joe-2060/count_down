@@ -344,6 +344,7 @@ impl eframe::App for CountdownApp {
                     if ui
                         .add_sized([260.0, 44.0], egui::Button::new("开始"))
                         .clicked()
+                        || context.input(|input| input.key_pressed(egui::Key::Enter))
                     {
                         self.start();
                     }
