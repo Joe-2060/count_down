@@ -11,10 +11,19 @@ use std::{
 use eframe::egui;
 
 fn main() -> eframe::Result<()> {
+    let image = image::load_from_memory(include_bytes!("../assets/countdown.png"))
+        .expect("assets/countdown.png should be a valid PNG")
+        .to_rgba8();
+    let (width, height) = image.dimensions();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([460.0, 380.0])
-            .with_resizable(false),
+            .with_resizable(false)
+            .with_icon(egui::IconData {
+                rgba: image.into_raw(),
+                width,
+                height,
+            }),
         ..Default::default()
     };
 
